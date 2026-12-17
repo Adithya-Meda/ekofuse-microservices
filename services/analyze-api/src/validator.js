@@ -18,9 +18,7 @@ class ValidationError extends Error {
 }
 
 function stripDataUrl(imageBase64) {
-  if (typeof imageBase64 !== "string") {
-    return "";
-  }
+  if (typeof imageBase64 !== "string") return "";
   const trimmed = imageBase64.trim();
   const comma = trimmed.indexOf(",");
   if (trimmed.startsWith("data:") && comma !== -1) {
@@ -31,20 +29,14 @@ function stripDataUrl(imageBase64) {
 
 function estimateDecodedBytes(b64) {
   const len = b64.length;
-  if (len === 0) {
-    return 0;
-  }
+  if (!len) return 0;
   const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
   return Math.floor((len * 3) / 4) - padding;
 }
 
 function detectImageType(buffer) {
-  if (buffer.length >= 3 && buffer.subarray(0, 3).equals(JPEG_MAGIC)) {
-    return "image/jpeg";
-  }
-  if (buffer.length >= 4 && buffer.subarray(0, 4).equals(PNG_MAGIC)) {
-    return "image/png";
-  }
+  if (buffer.length >= 3 && buffer.subarray(0, 3).equals(JPEG_MAGIC)) return "image/jpeg";
+  if (buffer.length >= 4 && buffer.subarray(0, 4).equals(PNG_MAGIC)) return "image/png";
   return null;
 }
 
@@ -71,9 +63,7 @@ function validateAnalyzePayload(rawBody) {
   const mimeType = typeof parsed.mimeType === "string" ? parsed.mimeType.trim().toLowerCase() : "";
 
   if (!city || !CITY_PATTERN.test(city)) {
-    throw new ValidationError(
-      "City is required and may only include letters, spaces, periods, apostrophes, and hyphens (max 80 characters)."
-    );
+    throw new ValidationError("City is required and may only include letters, spaces, periods, apostrophes, and hyphens (max 80 characters).");
   }
   if (!MIME_TO_EXT[mimeType]) {
     throw new ValidationError("Only JPEG and PNG images are supported.");
@@ -85,25 +75,15 @@ function validateAnalyzePayload(rawBody) {
   }
 
   const estimated = estimateDecodedBytes(b64);
-  if (estimated <= 0) {
-    throw new ValidationError("Image data is empty.");
-  }
-  if (estimated > MAX_BYTES) {
-    throw new ValidationError("Image exceeds the 5 MB limit.", 413);
-  }
+  if (estimated <= 0) throw new ValidationError("Image data is empty.");
+  if (estimated > MAX_BYTES) throw new ValidationError("Image exceeds the 5 MB limit.", 413);
 
   const imageBuffer = Buffer.from(b64, "base64");
-  if (imageBuffer.length === 0) {
-    throw new ValidationError("Image data is empty.");
-  }
-  if (imageBuffer.length > MAX_BYTES) {
-    throw new ValidationError("Image exceeds the 5 MB limit.", 413);
-  }
+  if (imageBuffer.length === 0) throw new ValidationError("Image data is empty.");
+  if (imageBuffer.length > MAX_BYTES) throw new ValidationError("Image exceeds the 5 MB limit.", 413);
 
   const detected = detectImageType(imageBuffer);
-  if (!detected) {
-    throw new ValidationError("File content is not a valid JPEG or PNG.");
-  }
+  if (!detected) throw new ValidationError("File content is not a valid JPEG or PNG.");
   if (detected !== mimeType) {
     throw new ValidationError(`Declared MIME type ${mimeType} does not match file contents (${detected}).`);
   }
@@ -117,8 +97,28 @@ function validateAnalyzePayload(rawBody) {
   };
 }
 
+function validateLookupPayload(rawBody) {
+  const parsed = parseBody(rawBody);
+  const city = typeof parsed.city === "string" ? parsed.city.trim() : "";
+  const originalItemName = typeof parsed.itemName === "string" ? parsed.itemName : "";
+  const itemName = originalItemName.trim();
+
+  if (!city || !CITY_PATTERN.test(city)) {
+    throw new ValidationError("City is required and may only include letters, spaces, periods, apostrophes, and hyphens (max 80 characters).");
+  }
+  if (!itemName || itemName.length > 80) {
+    throw new ValidationError("Item name is required and must be 1–80 characters.");
+  }
+  if (/[\x00-\x1F\x7F]/.test(originalItemName)) {
+    throw new ValidationError("Item name must not contain ASCII control characters.");
+  }
+
+  return { city, itemName };
+}
+
 module.exports = {
   MAX_BYTES,
   ValidationError,
   validateAnalyzePayload,
+  validateLookupPayload,
 };
