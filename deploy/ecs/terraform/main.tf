@@ -158,7 +158,10 @@ resource "aws_iam_role" "github_oidc" {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           }
           StringLike = {
-            "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo}:*"
+            "token.actions.githubusercontent.com:sub" = [
+              "repo:${var.github_repo}:*",
+              "repo:${replace(var.github_repo, "/", "@*/")}@*:*"
+            ]
           }
         }
       }
@@ -182,7 +185,9 @@ resource "aws_iam_role_policy" "github_oidc_deploy" {
         Effect = "Allow"
         Action = [
           "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
           "ecr:CompleteLayerUpload",
+          "ecr:DescribeImages",
           "ecr:DescribeRepositories",
           "ecr:GetDownloadUrlForLayer",
           "ecr:InitiateLayerUpload",
@@ -299,14 +304,9 @@ locals {
         name                   = "web-ui"
         image                  = "${aws_ecr_repository.services["${var.project_name}-web-ui"].repository_url}:bootstrap"
         essential              = true
-        readonlyRootFilesystem = true
+        readonlyRootFilesystem = false
         portMappings           = [{ containerPort = 8080, protocol = "tcp" }]
         environment            = [{ name = "API_UPSTREAM", value = "http://127.0.0.1:8083" }]
-        mountPoints = [
-          { sourceVolume = "nginx-tmp", containerPath = "/tmp", readOnly = false },
-          { sourceVolume = "nginx-cache", containerPath = "/var/cache/nginx", readOnly = false },
-          { sourceVolume = "nginx-run", containerPath = "/var/run", readOnly = false }
-        ]
         logConfiguration = {
           logDriver = "awslogs"
           options = {
@@ -330,10 +330,6 @@ resource "aws_ecs_task_definition" "env" {
   execution_role_arn       = aws_iam_role.ecs_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
   container_definitions    = local.placeholder_defs[each.value]
-
-  volume { name = "nginx-tmp" }
-  volume { name = "nginx-cache" }
-  volume { name = "nginx-run" }
 }
 
 resource "aws_ecs_service" "env" {

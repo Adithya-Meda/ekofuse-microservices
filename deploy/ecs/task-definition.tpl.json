@@ -6,11 +6,6 @@
   "memory": "1024",
   "executionRoleArn": "__EXECUTION_ROLE_ARN__",
   "taskRoleArn": "__TASK_ROLE_ARN__",
-  "volumes": [
-    { "name": "nginx-tmp" },
-    { "name": "nginx-cache" },
-    { "name": "nginx-run" }
-  ],
   "containerDefinitions": [
     {
       "name": "vision-service",
@@ -68,14 +63,9 @@
       "name": "web-ui",
       "image": "__ECR_REGISTRY__/ekofuse-web-ui:__IMAGE_TAG__",
       "essential": true,
-      "readonlyRootFilesystem": true,
+      "readonlyRootFilesystem": false,
       "portMappings": [{ "containerPort": 8080, "protocol": "tcp" }],
       "environment": [{ "name": "API_UPSTREAM", "value": "http://127.0.0.1:8083" }],
-      "mountPoints": [
-        { "sourceVolume": "nginx-tmp", "containerPath": "/tmp", "readOnly": false },
-        { "sourceVolume": "nginx-cache", "containerPath": "/var/cache/nginx", "readOnly": false },
-        { "sourceVolume": "nginx-run", "containerPath": "/var/run", "readOnly": false }
-      ],
       "logConfiguration": {
         "logDriver": "awslogs",
         "options": {
