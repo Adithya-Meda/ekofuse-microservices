@@ -2,7 +2,11 @@
 
 const crypto = require("crypto");
 const http = require("http");
-const { validateAnalyzePayload, ValidationError } = require("./validator");
+const {
+  validateAnalyzePayload,
+  validateLookupPayload,
+  ValidationError,
+} = require("./validator");
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 
@@ -26,16 +30,22 @@ function readRawBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let oversized = false;
     req.on("data", (chunk) => {
       total += chunk.length;
       if (total > MAX_REQUEST_BYTES) {
-        reject(new ValidationError("Request payload exceeds limit.", 413));
-        req.destroy();
+        oversized = true;
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => {
+      if (oversized) {
+        reject(new ValidationError("Request payload exceeds limit.", 413));
+        return;
+      }
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
     req.on("error", reject);
   });
 }
@@ -49,7 +59,7 @@ async function postJson(url, body, fetchImpl = fetch) {
   });
   const data = await response.json();
   if (!response.ok) {
-    const err = new Error(data.error || `Upstream error (${response.status})`);
+    const err = new Error(data.error || `Upstream returned HTTP ${response.status}`);
     err.statusCode = response.status;
     throw err;
   }
@@ -68,69 +78,125 @@ function createServer({
       return sendJson(res, 200, { status: "ok", service: "analyze-api" });
     }
 
-    if (req.method === "OPTIONS" && (urlPath === "/api/analyze" || urlPath === "/analyze")) {
+    if (
+      req.method === "OPTIONS" &&
+      (urlPath === "/api/analyze" || urlPath === "/analyze" || urlPath === "/api/lookup")
+    ) {
       res.writeHead(204, securityHeaders());
       return res.end();
     }
 
-    if (req.method !== "POST" || (urlPath !== "/api/analyze" && urlPath !== "/analyze")) {
-      return sendJson(res, 404, { error: "Not found. Use POST /api/analyze or GET /healthz." });
-    }
+    if (req.method === "POST" && (urlPath === "/api/analyze" || urlPath === "/analyze")) {
+      const requestId = crypto.randomUUID();
+      let stage = "request validation";
 
-    const requestId = crypto.randomUUID();
-    let stage = "request validation";
-    try {
-      const rawBody = await readRawBody(req);
-      const payload = validateAnalyzePayload(rawBody);
+      try {
+        const rawBody = await readRawBody(req);
+        const payload = validateAnalyzePayload(rawBody);
 
-      stage = "object detection";
-      const visionResp = await postJson(
-        `${visionUrl.replace(/\/$/, "")}/detect`,
-        {
-          imageBase64: payload.imageBase64,
-          mimeType: payload.mimeType,
-          userItemName: payload.userItemName,
-        },
-        fetchImpl
-      );
-      const labels = visionResp.labels || [];
-      if (labels.length === 0) {
-        return sendJson(res, 422, {
-          error: "No recognisable objects were found. Try a clearer, well-lit photo of a single item.",
+        stage = "object detection";
+        const visionResp = await postJson(
+          `${visionUrl.replace(/\/$/, "")}/detect`,
+          {
+            imageBase64: payload.imageBase64,
+            mimeType: payload.mimeType,
+            userItemName: payload.userItemName,
+          },
+          fetchImpl
+        );
+        const labels = visionResp.labels || [];
+        if (labels.length === 0) {
+          return sendJson(res, 422, {
+            error: "No recognisable objects were found. Try a clearer, well-lit photo of a single item.",
+            requestId,
+          });
+        }
+
+        stage = "recycling advice";
+        const advice = await postJson(
+          `${advisorUrl.replace(/\/$/, "")}/advise`,
+          {
+            labels,
+            city: payload.city,
+            userItemName: payload.userItemName,
+          },
+          fetchImpl
+        );
+
+        return sendJson(res, 200, {
+          requestId,
+          itemName: advice.itemName,
+          isRecyclable: advice.isRecyclable,
+          recyclability: advice.recyclability,
+          recommendedBin: advice.recommendedBin || "check local rules",
+          advice: advice.advice,
+          labels,
+          location: { city: payload.city },
+        });
+      } catch (err) {
+        if (err instanceof ValidationError) {
+          return sendJson(res, err.statusCode, { error: err.message, requestId });
+        }
+        console.error("analyze_failed", {
+          requestId,
+          stage,
+          upstreamStatus: typeof err.statusCode === "number" ? err.statusCode : null,
+        });
+        return sendJson(res, 502, {
+          error: `Analysis failed during ${stage}. Reference: ${requestId}`,
           requestId,
         });
       }
-
-      stage = "recycling advice";
-      const advice = await postJson(
-        `${advisorUrl.replace(/\/$/, "")}/advise`,
-        {
-          labels,
-          city: payload.city,
-          userItemName: payload.userItemName,
-        },
-        fetchImpl
-      );
-
-      return sendJson(res, 200, {
-        requestId,
-        itemName: advice.itemName,
-        isRecyclable: advice.isRecyclable,
-        recyclability: advice.recyclability,
-        advice: advice.advice,
-        labels,
-        location: { city: payload.city },
-      });
-    } catch (err) {
-      if (err instanceof ValidationError) {
-        return sendJson(res, err.statusCode, { error: err.message, requestId });
-      }
-      console.error("analyze_failed", { requestId, stage, message: err.message });
-      return sendJson(res, 502, {
-        error: `Analysis failed during ${stage}. Reference: ${requestId}`,
-        requestId,
-      });
     }
+
+    if (req.method === "POST" && urlPath === "/api/lookup") {
+      const requestId = crypto.randomUUID();
+      let stage = "request validation";
+
+      try {
+        const rawBody = await readRawBody(req);
+        const payload = validateLookupPayload(rawBody);
+
+        stage = "recycling advice";
+        const advice = await postJson(
+          `${advisorUrl.replace(/\/$/, "")}/advise`,
+          {
+            labels: [],
+            city: payload.city,
+            userItemName: payload.itemName,
+          },
+          fetchImpl
+        );
+
+        return sendJson(res, 200, {
+          requestId,
+          itemName: advice.itemName || payload.itemName,
+          isRecyclable: advice.isRecyclable ?? false,
+          recyclability: advice.recyclability || "not_recyclable",
+          recommendedBin: advice.recommendedBin || "check local rules",
+          advice: advice.advice || "Check local municipal disposal guidance.",
+          labels: [],
+          location: { city: payload.city },
+        });
+      } catch (err) {
+        if (err instanceof ValidationError) {
+          return sendJson(res, err.statusCode, { error: err.message, requestId });
+        }
+        console.error("lookup_failed", {
+          requestId,
+          stage,
+          upstreamStatus: typeof err.statusCode === "number" ? err.statusCode : null,
+        });
+        return sendJson(res, 502, {
+          error: "Lookup failed. Please try again.",
+          requestId,
+        });
+      }
+    }
+
+    return sendJson(res, 404, {
+      error: "Not found. Use POST /api/analyze, POST /api/lookup, or GET /healthz.",
+    });
   });
 }
 
