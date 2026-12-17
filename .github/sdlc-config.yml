@@ -73,10 +73,12 @@ guardrails:
     - "deploy/helm/ekofuse/templates/ingress-hpa-netpol.yaml"
 
 deployment:
-  runtime: kubernetes_helm
-  provider: aws_eks
+  runtime: ecs_fargate
   aws_region: us-east-1
-  eks_cluster_name: ""
+  ecs_cluster_name: ekofuse-cluster
+  ecs_staging_service: ekofuse-staging
+  ecs_production_service: ekofuse-production
+  ecs_task_definition_template: deploy/ecs/task-definition.tpl.json
   chart_path: deploy/helm/ekofuse
   environments:
     - name: staging

@@ -3,3 +3,7 @@ node_modules/
 *.log
 coverage/
 .sdlc-agent-output.md
+**/.terraform/
+*.tfstate
+*.tfstate.*
+
