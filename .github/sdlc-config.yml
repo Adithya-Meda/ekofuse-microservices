@@ -31,18 +31,22 @@ build:
   stack: node-microservices
   services:
     - name: analyze-api
+      image_name: ekofuse-analyze-api
       path: services/analyze-api
       dockerfile: services/analyze-api/Dockerfile
       test_cmd: "npm test"
     - name: vision-service
+      image_name: ekofuse-vision-service
       path: services/vision-service
       dockerfile: services/vision-service/Dockerfile
       test_cmd: "npm test"
     - name: advisor-service
+      image_name: ekofuse-advisor-service
       path: services/advisor-service
       dockerfile: services/advisor-service/Dockerfile
       test_cmd: "npm test"
     - name: web-ui
+      image_name: ekofuse-web-ui
       path: services/web-ui
       dockerfile: services/web-ui/Dockerfile
 
@@ -69,7 +73,12 @@ guardrails:
     - "deploy/helm/ekofuse/templates/ingress-hpa-netpol.yaml"
 
 deployment:
-  runtime: kubernetes_helm
+  runtime: ecs_fargate
+  aws_region: us-east-1
+  ecs_cluster_name: ekofuse-cluster
+  ecs_staging_service: ekofuse-staging
+  ecs_production_service: ekofuse-production
+  ecs_task_definition_template: deploy/ecs/task-definition.tpl.json
   chart_path: deploy/helm/ekofuse
   environments:
     - name: staging

@@ -61,3 +61,20 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/part-of: ekofuse
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ekofuse-ingress-allow
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["web-ui", "analyze-api"]
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
