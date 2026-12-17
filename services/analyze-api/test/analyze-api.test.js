@@ -37,6 +37,67 @@ test("validateAnalyzePayload rejects invalid MIME mismatch", () => {
   );
 });
 
+test("GET /api/version returns service metadata and security headers", async () => {
+  let upstreamCalls = 0;
+  const server = createServer({
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      throw new Error("Version route must not call upstream services.");
+    },
+  });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/version`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      service: "analyze-api",
+      version: "1.0.0",
+    });
+    assert.match(response.headers.get("content-type"), /^application\/json; charset=utf-8$/);
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+    assert.equal(response.headers.get("access-control-allow-headers"), "Content-Type,X-Api-Key,x-api-key");
+    assert.equal(response.headers.get("access-control-allow-methods"), "OPTIONS,POST,GET");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(upstreamCalls, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("GET /api/version accepts query parameters but rejects trailing slashes and other methods", async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const queryResponse = await fetch(`http://127.0.0.1:${port}/api/version?build=test`);
+    assert.equal(queryResponse.status, 200);
+    assert.deepEqual(await queryResponse.json(), {
+      service: "analyze-api",
+      version: "1.0.0",
+    });
+
+    const trailingSlashResponse = await fetch(`http://127.0.0.1:${port}/api/version/`);
+    assert.equal(trailingSlashResponse.status, 404);
+    assert.deepEqual(await trailingSlashResponse.json(), {
+      error: "Not found. Use POST /api/analyze or GET /healthz.",
+    });
+
+    const unsupportedMethodResponse = await fetch(`http://127.0.0.1:${port}/api/version`, {
+      method: "POST",
+    });
+    assert.equal(unsupportedMethodResponse.status, 404);
+    assert.deepEqual(await unsupportedMethodResponse.json(), {
+      error: "Not found. Use POST /api/analyze or GET /healthz.",
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("POST /api/analyze orchestrates vision-service and advisor-service", async () => {
   const mockFetch = async (url) => {
     if (url.endsWith("/detect")) {

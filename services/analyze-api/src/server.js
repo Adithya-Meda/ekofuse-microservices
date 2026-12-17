@@ -68,6 +68,10 @@ function createServer({
       return sendJson(res, 200, { status: "ok", service: "analyze-api" });
     }
 
+    if (req.method === "GET" && urlPath === "/api/version") {
+      return sendJson(res, 200, { service: "analyze-api", version: "1.0.0" });
+    }
+
     if (req.method === "OPTIONS" && (urlPath === "/api/analyze" || urlPath === "/analyze")) {
       res.writeHead(204, securityHeaders());
       return res.end();
